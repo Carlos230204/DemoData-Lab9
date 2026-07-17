@@ -61,6 +61,7 @@ import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Tab
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -74,8 +75,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
 import com.illareklab.demodata.DemoDataApp
+import com.illareklab.demodata.data.remote.NetworkConstants
 import com.illareklab.demodata.data.local.FileStorageManager
 import com.illareklab.demodata.data.local.entity.AudioEntity
 import com.illareklab.demodata.data.local.entity.GpsGoogleEntity
@@ -84,8 +87,10 @@ import com.illareklab.demodata.data.local.entity.MediaEntity
 import com.illareklab.demodata.data.local.entity.MediaType
 import com.illareklab.demodata.ui.viewmodel.GpsViewModel
 import com.illareklab.demodata.ui.viewmodel.SessionViewModel
+import com.illareklab.demodata.ui.viewmodel.SyncViewModel
 import java.io.File
 import java.text.SimpleDateFormat
+import java.time.Instant
 import java.util.Date
 import java.util.Locale
 import coil.ImageLoader
@@ -266,13 +271,13 @@ private fun ProfileMenu(
             OpcionPerfil(
                 id = 3,
                 titulo = "Explorador local / nube",
-                descripcion = "Comparar registros locales y registros simulados en cloud",
+                descripcion = "Comparar registros locales y registros reales en la nube",
                 icono = Icons.Default.CloudUpload
             ),
             OpcionPerfil(
                 id = 4,
                 titulo = "Sincronización",
-                descripcion = "Inventario local y preparación de carga a la nube",
+                descripcion = "Inventario local y sincronización con la nube",
                 icono = Icons.Default.CloudUpload
             ),
             OpcionPerfil(
@@ -498,6 +503,7 @@ private fun MyProfileScreen(
 ) {
     val context = LocalContext.current
     val isDarkModePref by sessionVm.isDarkMode.collectAsStateWithLifecycle()
+    val userId by sessionVm.userId.collectAsStateWithLifecycle()
     val isDark = isDarkModePref ?: isSystemInDarkTheme()
 
     val androidId = remember {
@@ -534,6 +540,10 @@ private fun MyProfileScreen(
         }
 
         ProfileMetadataItem("Nombre de Usuario", username)
+        ProfileMetadataItem(
+            "User ID (UUID)",
+            userId ?: "Cargando..."
+        )
         ProfileMetadataItem("Android ID", androidId)
         ProfileMetadataItem("Rol de Acceso", "Estudiante / Evaluador")
         ProfileMetadataItem("Directorio Local Interno", context.filesDir.absolutePath)
@@ -637,7 +647,7 @@ private fun ApiSettingsScreen(
                 Text("Project slug")
             },
             supportingText = {
-                Text("Valor por defecto: layout_example")
+                Text("Valor por defecto: ${NetworkConstants.DEFAULT_PROJECT_SLUG}")
             },
             singleLine = true,
             modifier = Modifier.fillMaxWidth()
@@ -655,8 +665,8 @@ private fun ApiSettingsScreen(
 
         OutlinedButton(
             onClick = {
-                slugInput = "layout_example"
-                sessionVm.setProjectSlug("layout_example")
+                slugInput = NetworkConstants.DEFAULT_PROJECT_SLUG
+                sessionVm.setProjectSlug(NetworkConstants.DEFAULT_PROJECT_SLUG)
                 message = "Project slug restaurado al valor por defecto."
             },
             modifier = Modifier.fillMaxWidth()
@@ -765,6 +775,24 @@ private fun RecordsExplorerScreen(
 ) {
     val context = LocalContext.current
 
+    val app = context.applicationContext as DemoDataApp
+
+    val syncVm: SyncViewModel = viewModel(
+        factory = SyncViewModel.Factory(
+            gpsRepository = app.gpsRepository,
+            mediaRepository = app.mediaRepository,
+            audioRepository = app.audioRepository,
+            sessionManager = app.sessionManager
+        )
+    )
+
+    val cloudRecords by
+    syncVm.cloudRecords.collectAsStateWithLifecycle()
+
+    LaunchedEffect(Unit) {
+        syncVm.refreshCloudData()
+    }
+
     val localItems = remember(
         googlePoints,
         sensorsPoints,
@@ -781,43 +809,62 @@ private fun RecordsExplorerScreen(
         }
     }
 
-    val remoteItems = remember {
-        val now = System.currentTimeMillis()
+    val remoteItems = remember(cloudRecords) {
+        cloudRecords
+            .map { record ->
+                val timestamp = runCatching {
+                    Instant
+                        .parse(record.recordedAt)
+                        .toEpochMilli()
+                }.getOrDefault(0L)
 
-        listOf(
-            ActivityItem.RemoteSample(
-                timestamp = now - 60_000L,
-                label = "GNSS Google FLP",
-                icon = Icons.Default.LocationOn,
-                key = "remote-gnss-001",
-                category = RecordCategory.GNSS,
-                detail = "Registro GNSS sincronizado en nube. Lat: -12.056 | Lon: -77.084"
-            ),
-            ActivityItem.RemoteSample(
-                timestamp = now - 120_000L,
-                label = "PHOTO",
-                icon = Icons.Default.PhotoCamera,
-                key = "remote-photo-001",
-                category = RecordCategory.PHOTOS,
-                detail = "Fotografía registrada previamente y disponible en cloud."
-            ),
-            ActivityItem.RemoteSample(
-                timestamp = now - 180_000L,
-                label = "VIDEO",
-                icon = Icons.Default.Videocam,
-                key = "remote-video-001",
-                category = RecordCategory.VIDEOS,
-                detail = "Video sincronizado en nube. Duración referencial: 8s."
-            ),
-            ActivityItem.RemoteSample(
-                timestamp = now - 240_000L,
-                label = "Audio",
-                icon = Icons.Default.AudioFile,
-                key = "remote-audio-001",
-                category = RecordCategory.AUDIOS,
-                detail = "Audio sincronizado en nube. Formato referencial: AAC."
-            )
-        )
+                val label = when (record.eventType) {
+                    "gps_google" -> "GNSS Google FLP"
+                    "gps_sensors" -> "GNSS Sensor HW"
+                    else -> "GNSS remoto"
+                }
+
+                val detail = buildString {
+                    appendLine("ID remoto: ${record.id}")
+                    appendLine(
+                        "Tipo: ${record.eventType ?: "GPS"}"
+                    )
+                    appendLine(
+                        "Latitud: ${record.latitude}"
+                    )
+                    appendLine(
+                        "Longitud: ${record.longitude}"
+                    )
+
+                    record.altitude?.let {
+                        appendLine("Altitud: $it m")
+                    }
+
+                    record.accuracy?.let {
+                        appendLine("Precisión: ±$it m")
+                    }
+
+                    record.speed?.let {
+                        appendLine("Velocidad: $it m/s")
+                    }
+
+                    append(
+                        "Registrado: ${record.recordedAt}"
+                    )
+                }
+
+                ActivityItem.RemoteSample(
+                    timestamp = timestamp,
+                    label = label,
+                    icon = Icons.Default.LocationOn,
+                    key = "remote-geo-${record.id}",
+                    category = RecordCategory.GNSS,
+                    detail = detail
+                )
+            }
+            .sortedByDescending {
+                it.timestamp
+            }
     }
 
     var sourceFilter by remember(initialSource) {

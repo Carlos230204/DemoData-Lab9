@@ -174,7 +174,7 @@ private fun MainScaffold(
     )
 
     val tituloActual = when (currentDestination?.route) {
-        Ruta.Gps.ruta -> "Laboratorio 7: GNSS Dual"
+        Ruta.Gps.ruta -> "Laboratorio 9: Sincronización datos GPS con el backend"
         Ruta.Multimedia.ruta -> "Multimedia"
         Ruta.Audio.ruta -> "Grabación de Audio"
         Ruta.Perfil.ruta -> "Panel de Usuario"

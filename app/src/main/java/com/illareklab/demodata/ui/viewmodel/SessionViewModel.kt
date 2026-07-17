@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
+import java.util.UUID
 
 class SessionViewModel(
     private val sessionManager: SessionManager
@@ -42,6 +43,12 @@ class SessionViewModel(
         initialValue = null
     )
 
+    val userId = sessionManager.userId.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.Eagerly,
+        initialValue = null
+    )
+
     val isDarkMode = sessionManager.isDarkMode.stateIn(
         scope = viewModelScope,
         started = SharingStarted.Eagerly,
@@ -61,8 +68,10 @@ class SessionViewModel(
     ) {
         viewModelScope.launch {
             try {
+                val slug = currentProjectSlug()
+
                 val response = RetrofitClient.apiService.login(
-                    projectSlug = currentProjectSlug(),
+                    projectSlug = slug,
                     request = LoginRequest(
                         email = email.trim(),
                         password = password,
@@ -73,10 +82,21 @@ class SessionViewModel(
                 if (response.isSuccessful && response.body() != null) {
                     val body = response.body()!!
 
+                    val currentUser = resolveCurrentUser(
+                        projectSlug = slug,
+                        accessToken = body.accessToken
+                    )
+
                     sessionManager.login(
-                        username = email.trim(),
+                        username = currentUser?.email ?: email.trim(),
                         access = body.accessToken,
-                        refresh = body.refreshToken
+                        refresh = body.refreshToken,
+                        userId = currentUser?.userId?.let {
+                            toStableUuid(
+                                projectSlug = slug,
+                                rawUserId = it
+                            )
+                        }
                     )
 
                     onResult(true, null)
@@ -135,8 +155,10 @@ class SessionViewModel(
     ) {
         viewModelScope.launch {
             try {
+                val slug = currentProjectSlug()
+
                 val response = RetrofitClient.apiService.loginWithGoogle(
-                    projectSlug = currentProjectSlug(),
+                    projectSlug = slug,
                     request = GoogleLoginRequest(
                         token = googleToken,
                         deviceId = sessionManager.getDeviceId()
@@ -146,10 +168,21 @@ class SessionViewModel(
                 if (response.isSuccessful && response.body() != null) {
                     val body = response.body()!!
 
+                    val currentUser = resolveCurrentUser(
+                        projectSlug = slug,
+                        accessToken = body.accessToken
+                    )
+
                     sessionManager.login(
-                        username = "Google User",
+                        username = currentUser?.email ?: "Google User",
                         access = body.accessToken,
-                        refresh = body.refreshToken
+                        refresh = body.refreshToken,
+                        userId = currentUser?.userId?.let {
+                            toStableUuid(
+                                projectSlug = slug,
+                                rawUserId = it
+                            )
+                        }
                     )
 
                     onResult(true)
@@ -159,6 +192,39 @@ class SessionViewModel(
             } catch (e: Exception) {
                 onResult(false)
             }
+        }
+    }
+
+    private suspend fun resolveCurrentUser(
+        projectSlug: String,
+        accessToken: String
+    ) = try {
+        val response = RetrofitClient.apiService.me(
+            projectSlug = projectSlug,
+            token = "Bearer $accessToken"
+        )
+
+        if (response.isSuccessful) {
+            response.body()?.user
+        } else {
+            null
+        }
+    } catch (e: Exception) {
+        null
+    }
+
+    private fun toStableUuid(
+        projectSlug: String,
+        rawUserId: String
+    ): String {
+        val cleanUserId = rawUserId.trim()
+
+        return runCatching {
+            UUID.fromString(cleanUserId).toString()
+        }.getOrElse {
+            UUID.nameUUIDFromBytes(
+                "$projectSlug:user:$cleanUserId".toByteArray()
+            ).toString()
         }
     }
 

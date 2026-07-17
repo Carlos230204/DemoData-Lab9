@@ -9,9 +9,9 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.illareklab.demodata.data.remote.NetworkConstants
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
-import com.illareklab.demodata.data.remote.NetworkConstants
 
 private val Context.sessionDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "fleet_session"
@@ -23,6 +23,7 @@ class SessionManager(
     private companion object {
         val KEY_IS_LOGGED_IN = booleanPreferencesKey("is_logged_in")
         val KEY_USERNAME = stringPreferencesKey("username")
+        val KEY_USER_ID = stringPreferencesKey("user_id")
         val KEY_ACCESS_TOKEN = stringPreferencesKey("access_token")
         val KEY_REFRESH_TOKEN = stringPreferencesKey("refresh_token")
         val KEY_DARK_MODE = booleanPreferencesKey("dark_mode")
@@ -37,6 +38,11 @@ class SessionManager(
     val currentUsername: Flow<String?> = context.sessionDataStore.data
         .map { prefs ->
             prefs[KEY_USERNAME]
+        }
+
+    val userId: Flow<String?> = context.sessionDataStore.data
+        .map { prefs ->
+            prefs[KEY_USER_ID]
         }
 
     val accessToken: Flow<String?> = context.sessionDataStore.data
@@ -58,7 +64,10 @@ class SessionManager(
         .map { prefs ->
             val savedSlug = prefs[KEY_PROJECT_SLUG]
 
-            if (savedSlug.isNullOrBlank()) {
+            if (
+                savedSlug.isNullOrBlank() ||
+                savedSlug == "layout_example"
+            ) {
                 NetworkConstants.DEFAULT_PROJECT_SLUG
             } else {
                 savedSlug
@@ -76,13 +85,18 @@ class SessionManager(
     suspend fun login(
         username: String,
         access: String,
-        refresh: String
+        refresh: String,
+        userId: String? = null
     ) {
         context.sessionDataStore.edit { prefs ->
             prefs[KEY_IS_LOGGED_IN] = true
             prefs[KEY_USERNAME] = username
             prefs[KEY_ACCESS_TOKEN] = access
             prefs[KEY_REFRESH_TOKEN] = refresh
+
+            if (userId != null) {
+                prefs[KEY_USER_ID] = userId
+            }
         }
     }
 
